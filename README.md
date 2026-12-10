@@ -52,8 +52,8 @@ Every method on `AliseClient` maps to one domain of the platform:
 |---|---|
 | `AliseClient.from_credentials(site_id, username, password)` | Log in and return a ready-to-use client |
 | `AliseClient.from_token(site_id, token)` | Log in with a pre-issued token |
-| `client.get_account()` | Account holder info, balance, currently selected child |
-| `client.list_bookings()` | Every day on the booking calendar and its status |
+| `client.get_account()` | Account holder info, balance, children (and the selected one) |
+| `client.list_bookings()` | Every day on the booking calendar (ISO date, `available` / `reserved` / `non-reservable` / `past`) |
 | `client.get_booking(identifier)` | A single booking by its identifier |
 | `client.get_booking_by_date(date)` | A single booking by ISO 8601 date (`YYYY-MM-DD`) |
 | `client.book_meal(identifier, quantity=1)` | Book a meal for a given day |
