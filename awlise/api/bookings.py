@@ -1,6 +1,8 @@
 import re
 from urllib.parse import urlencode
 
+from bs4 import BeautifulSoup
+
 from ..core.request import Request
 from ..exceptions import BookingError
 from ..models.bookings import Booking
@@ -55,6 +57,61 @@ async def get_booking_by_date(session: Session, date: str) -> Booking | None:
     return next((b for b in bookings if b.date == date), None)
 
 
+def _form_fields(html: str, endpoint: str) -> dict[str, str] | None:
+    """
+    Collects the values a browser would submit for the reservation/cancel
+    form posting to `endpoint`: hidden/text inputs, checked radios and
+    checkboxes, and the named submit button.
+
+    :return: The form fields, or None if the page has no such form
+        (the day is not bookable/cancelable).
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    form = next(
+        (
+            f
+            for f in soup.find_all("form", action=True)
+            if f["action"].split("?", 1)[0].endswith(endpoint)
+        ),
+        None,
+    )
+    if form is None:
+        return None
+
+    fields: dict[str, str] = {}
+    for field in form.find_all("input"):
+        name = field.get("name")
+        if not name:
+            continue
+        kind = (field.get("type") or "text").lower()
+        if kind in ("radio", "checkbox") and not field.has_attr("checked"):
+            continue
+        if kind in ("submit", "image", "button"):
+            continue
+        fields[name] = field.get("value", "")
+
+    button = form.find("button", attrs={"name": True})
+    if button:
+        fields[button["name"]] = button.get("value", "")
+
+    return fields
+
+
+def _is_failure_page(html: str, endpoint: str) -> bool:
+    """
+    The platform does not return a machine-readable result. A failed
+    booking/cancellation shows an error alert or renders the same form
+    again; a successful one redirects back to the calendar.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    if soup.select_one(".fam-alerte--danger"):
+        return True
+    return any(
+        f["action"].split("?", 1)[0].endswith(endpoint)
+        for f in soup.find_all("form", action=True)
+    )
+
+
 async def _submit_reservation_action(
     session: Session, identifier: str, cancel: bool, quantity: int = 1
 ) -> bool:
@@ -66,27 +123,24 @@ async def _submit_reservation_action(
     if response_get["status"] != 200:
         return False
 
-    form_data = {
-        "ref": "cancel" if cancel else "",
-        "btnOK.x": "53",
-        "btnOK.y": "17",
-        "valide_form": "1",
-    }
-    if not cancel:
+    form_data = _form_fields(
+        response_get["bytes"].decode("utf-8", errors="replace"), endpoint
+    )
+    if form_data is None:
+        return False
+    if not cancel and "CONS_QUANTITE" in form_data:
         form_data["CONS_QUANTITE"] = str(quantity)
-        form_data["restaurant"] = "1"
 
     request_post = Request(endpoint)
     request_post.set_session(session.get("session_id"))
     request_post.set_form_data(urlencode(form_data))
     response_post = await request_post.send(session)
 
-    # The page for a successful booking/cancellation is just a meta-refresh
-    # redirect, while a failed one is a full HTML error page — the platform
-    # does not return a machine-readable status code for the result.
-    if len(response_post["text"]) > 100:
+    if not 200 <= response_post["status"] < 400:
         return False
-    return 200 <= response_post["status"] < 400
+    return not _is_failure_page(
+        response_post["bytes"].decode("utf-8", errors="replace"), endpoint
+    )
 
 
 async def book_meal(session: Session, identifier: str, quantity: int = 1) -> bool:

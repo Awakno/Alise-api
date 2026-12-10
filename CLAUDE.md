@@ -27,6 +27,11 @@ python awlise/tests/transactions.py
 python awlise/tests/payments.py
 ```
 
+Offline parser tests (no credentials needed):
+```bash
+python awlise/tests/parsers.py
+```
+
 Tests require a `.env` file with:
 ```
 ALISE_USERNAME=...
@@ -83,7 +88,15 @@ Each API module maps 1:1 to a domain, not a PHP page name: `api/auth.py`, `api/a
 
 ### book_meal / cancel_meal heuristic
 
-Success detection in `book_meal` / `cancel_meal` (`awlise/api/bookings.py`, shared helper `_submit_reservation_action`) is based on response body length: a successful booking/cancellation returns a short HTML meta-redirect (<100 chars); a failure returns a full error page. This is intentional — the platform does not return machine-readable status codes for booking results.
+`book_meal` / `cancel_meal` (`awlise/api/bookings.py`, shared helper `_submit_reservation_action`) GET the reservation/cancel page, submit the fields of its form as a browser would (`_form_fields`), and detect the result with `_is_failure_page`: the platform returns no machine-readable status, so a response showing an error alert (`.fam-alerte--danger`) or the same form again is a failure; anything else (redirect back to the calendar) is a success.
+
+### Login check
+
+The platform sets `PHPSESSID` even when the login fails. `awlise/api/auth.py:_check_authentication` raises `AuthenticationError` when the login page is rendered again with an error alert, instead of returning a session that is not logged in.
+
+### HTML markup
+
+Since December 2026 the parent portal uses a "fam-*" design system (BEM-like classes such as `fam-convive__montant`, `fam-mois__jour--reservable`, `operations__tableau--ecritures`). The parsers target these classes; `awlise/tests/parsers.py` holds offline tests with anonymized snippets of each page (`python awlise/tests/parsers.py`).
 
 ### get_meal_price
 
